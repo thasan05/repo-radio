@@ -447,6 +447,18 @@
       text-align: center;
     }
     .message.error { color: #ff9a9a; }
+    .demo-fallback-button {
+      display: block;
+      margin: 2px auto 0;
+      padding: 7px 12px;
+      border: 1px solid rgba(198,243,107,.45);
+      border-radius: 6px;
+      background: rgba(198,243,107,.08);
+      color: var(--lime);
+      cursor: pointer;
+      font: 10px var(--mono);
+    }
+    .demo-fallback-button[hidden] { display: none; }
 
     .loading-dots {
       display: none;
@@ -788,6 +800,7 @@
         <button class="copy-link-button" id="copy-link-button" type="button">Copy link</button>
       </div>
       <p class="message" id="message" role="status" aria-live="polite"></p>
+      <button class="demo-fallback-button" id="demo-fallback-button" type="button" hidden>Play a bundled demo track</button>
       <div class="features" aria-label="Music features">
         <span>Language = instrument</span>
         <span>Night mode</span>
@@ -828,7 +841,7 @@
       <article class="step">
         <span class="step-num">03 / LISTEN</span>
         <h2>Made for this moment</h2>
-        <p>A live, browser-generated track from your commit timeline. Nothing is uploaded or saved.</p>
+        <p>A live, browser-generated track from your commit timeline. Track data stays in your browser and expires after 24 hours.</p>
       </article>
     </section>
   </main>
@@ -841,6 +854,7 @@
   </footer>
 
   <script src="https://cdn.jsdelivr.net/npm/tone@15.1.22/build/Tone.js"></script>
+  <script src="demo-snapshots.js"></script>
   <script>
     (() => {
       "use strict";
@@ -848,7 +862,9 @@
       const API_ROOT = "https://api.github.com";
       const TOKEN_STORAGE_KEY = "repo-radio:github-token";
       const CACHE_STORAGE_PREFIX = "repo-radio:api-cache:";
+      const USER_CACHE_PREFIX = "repo-radio:user-cache:";
       const CACHE_TTL = 10 * 60 * 1000;
+      const USER_CACHE_TTL = 24 * 60 * 60 * 1000;
       const BEAT_SECONDS = 60 / 110;
       const MAX_SECONDS = 90;
       const MAX_BEATS = Math.floor(MAX_SECONDS / BEAT_SECONDS);
@@ -858,6 +874,7 @@
       const tokenInput = document.getElementById("github-token");
       const playButton = document.getElementById("play-button");
       const message = document.getElementById("message");
+      const demoFallbackButton = document.getElementById("demo-fallback-button");
       const player = document.getElementById("player");
       const visualizer = document.getElementById("visualizer");
       const playerLegend = document.getElementById("player-language-legend");
@@ -919,9 +936,10 @@
       let recordingSettled = Promise.resolve();
       let storageWarningShown = false;
 
-      function setMessage(text, isError) {
+      function setMessage(text, isError, showDemoFallback) {
         message.textContent = text;
         message.classList.toggle("error", Boolean(isError));
+        demoFallbackButton.hidden = !showDemoFallback;
       }
 
       function setLoading(isLoading) {
@@ -943,7 +961,80 @@
       function warnStorageUnavailable() {
         if (storageWarningShown) return;
         storageWarningShown = true;
-        setMessage("Session storage is unavailable; token persistence and response caching are disabled.", true);
+        setMessage("Browser storage is unavailable; token persistence and caching may be disabled.", true);
+      }
+
+      function normalizeUserData(data) {
+        if (!data || !Array.isArray(data.timeline)) throw new Error("invalid-user-cache");
+        return {
+          ...data,
+          timeline: data.timeline.map(commit => {
+            const date = new Date(commit.date);
+            if (Number.isNaN(date.getTime())) throw new Error("invalid-user-cache");
+            const messageText = commit.message || "";
+            return {
+              ...commit,
+              date,
+              hour: date.getHours(),
+              messageLength: Number.isFinite(commit.messageLength) ? commit.messageLength : messageText.length
+            };
+          })
+        };
+      }
+
+      function readUserCache(username) {
+        const key = USER_CACHE_PREFIX + username.toLowerCase();
+        try {
+          const raw = window.localStorage.getItem(key);
+          if (!raw) return null;
+          let entry;
+          try {
+            entry = JSON.parse(raw);
+          } catch (error) {
+            window.localStorage.removeItem(key);
+            return null;
+          }
+          if (!entry || !entry.data) {
+            window.localStorage.removeItem(key);
+            return null;
+          }
+          const age = Date.now() - entry.savedAt;
+          if (!Number.isFinite(age) || age < 0 || age >= USER_CACHE_TTL) {
+            window.localStorage.removeItem(key);
+            return null;
+          }
+          try {
+            return normalizeUserData(entry.data);
+          } catch (error) {
+            window.localStorage.removeItem(key);
+            return null;
+          }
+        } catch (error) {
+          warnStorageUnavailable();
+          return null;
+        }
+      }
+
+      function writeUserCache(username, data) {
+        try {
+          window.localStorage.setItem(USER_CACHE_PREFIX + username.toLowerCase(), JSON.stringify({
+            savedAt: Date.now(),
+            data
+          }));
+        } catch (error) {
+          warnStorageUnavailable();
+        }
+      }
+
+      async function loadUserData(username) {
+        const bundled = window.REPO_RADIO_SNAPSHOTS && window.REPO_RADIO_SNAPSHOTS.users;
+        const snapshot = bundled && bundled[username.toLowerCase()];
+        if (snapshot) return normalizeUserData(snapshot);
+        const cached = readUserCache(username);
+        if (cached) return cached;
+        const data = await fetchCommits(username);
+        writeUserCache(username, data);
+        return data;
       }
 
       function readApiCache(path) {
@@ -1268,6 +1359,8 @@
         if (response.status === 403 || response.status === 429) {
           const error = new Error("rate-limit");
           error.kind = "rate-limit";
+          const reset = Number(response.headers.get("X-RateLimit-Reset"));
+          error.rateLimitResetAt = Number.isFinite(reset) && reset > 0 ? reset * 1000 : null;
           throw error;
         }
         if (response.status === 409) {
@@ -1807,7 +1900,13 @@
         if (error.kind === "not-found") return "We couldn't find that GitHub user. Check the username and try again.";
         if (error.kind === "no-repos") return "No public repositories found for this user yet.";
         if (error.kind === "no-commits") return "Those repositories don't have any recent public commits to play.";
-        if (error.kind === "rate-limit") return "GitHub's public API is taking a breather. Please try again in a little while.";
+        if (error.kind === "rate-limit") {
+          if (error.rateLimitResetAt) {
+            const minutes = Math.max(1, Math.ceil((error.rateLimitResetAt - Date.now()) / 60000));
+            return "GitHub's API rate limit is reached. Try again in " + minutes + " minutes.";
+          }
+          return "GitHub's API rate limit is reached. Try again in a few minutes.";
+        }
         if (error.message === "audio-unavailable") return "The audio engine couldn't load. Check your connection and refresh to try again.";
         return "Something went wrong while reading GitHub. Please try again.";
       }
@@ -1822,12 +1921,12 @@
         usernameInput.value = sharedUsername;
         setLoading(true);
         try {
-          const data = await fetchCommits(sharedUsername);
+          const data = await loadUserData(sharedUsername);
           preparedTrack = createTrack(sharedUsername, data);
           renderPlayer(sharedUsername, data, preparedTrack.arrangement);
           setMessage("Your mix is ready. Click Play this mix to start the audio.", false);
         } catch (error) {
-          setMessage(friendlyError(error), true);
+          setMessage(friendlyError(error), true, error.kind === "rate-limit");
         } finally {
           setLoading(false);
         }
@@ -1855,7 +1954,7 @@
           const audioReady = window.Tone ? window.Tone.start() : Promise.reject(new Error("audio-unavailable"));
           let track = prepared;
           if (!track) {
-            const data = await fetchCommits(username);
+            const data = await loadUserData(username);
             track = createTrack(username, data);
             preparedTrack = track;
             renderPlayer(username, data, track.arrangement);
@@ -1865,7 +1964,7 @@
           await startPlayback(track);
           setMessage("", false);
         } catch (error) {
-          setMessage(friendlyError(error), true);
+          setMessage(friendlyError(error), true, error.kind === "rate-limit");
           if (error.kind === "no-repos" || error.kind === "no-commits") player.classList.remove("visible");
         } finally {
           if (!prepared) setLoading(false);
@@ -1877,6 +1976,27 @@
       recordButton.addEventListener("click", startRecording);
       document.getElementById("copy-link-button").addEventListener("click", () => {
         copyShareLink(usernameInput.value.trim(), message);
+      });
+      demoFallbackButton.addEventListener("click", async () => {
+        const users = window.REPO_RADIO_SNAPSHOTS && window.REPO_RADIO_SNAPSHOTS.users;
+        const usernames = users ? Object.keys(users) : [];
+        if (!usernames.length) {
+          setMessage("The bundled demo tracks couldn't be loaded.", true);
+          return;
+        }
+        const username = usernames[Math.floor(Math.random() * usernames.length)];
+        try {
+          usernameInput.value = username;
+          const data = normalizeUserData(users[username]);
+          preparedTrack = createTrack(username, data);
+          renderPlayer(username, data, preparedTrack.arrangement);
+          await window.Tone.start();
+          currentTrack = preparedTrack;
+          await startPlayback(currentTrack);
+          setMessage("", false);
+        } catch (error) {
+          setMessage(friendlyError(error), true);
+        }
       });
       document.querySelectorAll(".example-button").forEach(button => {
         button.addEventListener("click", () => {

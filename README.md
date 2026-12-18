@@ -2,6 +2,8 @@
 
 Repo Radio turns a GitHub user's recent public commits into a short, generative music track with a live canvas visualizer. Enter a username, then press Play to start the audio.
 
+The four example accounts use bundled public snapshots, so their tracks work without GitHub API requests. Other fetched usernames are cached in the browser's local storage for 24 hours.
+
 ## Screenshot
 
 ![Repo Radio screenshot placeholder](screenshot-placeholder.svg)
