@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title description">
+  <title id="title">Repo Radio screenshot placeholder</title>
+  <desc id="description">A dark placeholder graphic for the Repo Radio app screenshot.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#081326"/>
+      <stop offset="1" stop-color="#17152a"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop offset="0" stop-color="#c6f36b" stop-opacity=".28"/>
+      <stop offset="1" stop-color="#c6f36b" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#background)"/>
+  <circle cx="602" cy="315" r="290" fill="url(#glow)"/>
+  <circle cx="602" cy="315" r="146" fill="none" stroke="#c6f36b" stroke-opacity=".8" stroke-width="2"/>
+  <circle cx="602" cy="315" r="112" fill="none" stroke="#74d9cb" stroke-opacity=".45" stroke-width="2"/>
+  <path d="M458 315h42l18-48 38 101 34-71 30 39h48l25-65 30 95 26-51h56" fill="none" stroke="#c6f36b" stroke-linecap="round" stroke-linejoin="round" stroke-width="4"/>
+  <text x="600" y="540" fill="#f3f5f8" font-family="Arial, sans-serif" font-size="32" font-weight="700" text-anchor="middle">Repo Radio screenshot coming soon</text>
+  <text x="600" y="578" fill="#8b949e" font-family="monospace" font-size="16" text-anchor="middle">A GitHub commit history, remixed</text>
+</svg>
